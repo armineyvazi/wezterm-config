@@ -74,9 +74,16 @@ end
 ---@private
 ---@return table
 function BackDrops:_create_opts()
+   local image = self.images[self.current_idx]
+
+   -- Animated GIFs are dimmed much less than photos so the motion stays
+   -- visible, while still keeping enough overlay for readable text.
+   local is_animated = image ~= nil and image:lower():match('%.gif$') ~= nil
+   local overlay_opacity = is_animated and 0.78 or 0.96
+
    return {
       {
-         source = { File = self.images[self.current_idx] },
+         source = { File = image },
          horizontal_align = 'Center',
       },
       {
@@ -85,7 +92,7 @@ function BackDrops:_create_opts()
          width = '120%',
          vertical_offset = '-10%',
          horizontal_offset = '-10%',
-         opacity = 0.96,
+         opacity = overlay_opacity,
       },
    }
 end
@@ -207,6 +214,43 @@ function BackDrops:set_img(window, idx)
    end
 
    self.current_idx = idx
+   self:_set_opt(window, self:_create_opts())
+end
+
+---Find the index of a loaded image by its file name (e.g. `matrix-rain.gif`)
+---@private
+---@param name string file name to search for
+---@return number? index index in the `images` array, or nil if not found
+function BackDrops:_find_image(name)
+   for idx, file in ipairs(self.images) do
+      if file:match('([^/]+)$') == name then
+         return idx
+      end
+   end
+   return nil
+end
+
+---Toggle the animated Matrix-rain wallpaper on/off.
+---When turning off, the previously active background is restored.
+---@param window any WezTerm `Window` see: https://wezfurlong.org/wezterm/config/lua/window/index.html
+function BackDrops:toggle_matrix(window)
+   local matrix_idx = self:_find_image('matrix-rain.gif')
+   if not matrix_idx then
+      wezterm.log_error('BackDrops:toggle_matrix - matrix-rain.gif not found in ' .. self.images_dir)
+      return
+   end
+
+   if self.current_idx == matrix_idx then
+      local restore = self.prev_idx or 1
+      if restore == matrix_idx then
+         restore = 1
+      end
+      self.current_idx = restore
+   else
+      self.prev_idx = self.current_idx
+      self.current_idx = matrix_idx
+   end
+
    self:_set_opt(window, self:_create_opts())
 end
 

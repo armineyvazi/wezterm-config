@@ -25,6 +25,11 @@ local M = {}
 
 local ICON_SEPARATOR = nf.oct_dash
 local ICON_DATE = nf.fa_calendar
+local ICON_CPU = nf.fa_microchip
+local ICON_GPU = nf.md_expansion_card_variant
+local ICON_MEM = nf.md_memory
+local ICON_NET_UP = nf.md_upload
+local ICON_NET_DOWN = nf.md_download
 
 ---@type string[]
 local discharging_icons = {
@@ -58,22 +63,83 @@ local charging_icons = {
 local colors = {
    date      = { fg = '#fab387', bg = 'rgba(0, 0, 0, 0.4)' },
    battery   = { fg = '#f9e2af', bg = 'rgba(0, 0, 0, 0.4)' },
-   separator = { fg = '#74c7ec', bg = 'rgba(0, 0, 0, 0.4)' }
+   separator = { fg = '#74c7ec', bg = 'rgba(0, 0, 0, 0.4)' },
+   cpu       = { fg = '#a6e3a1', bg = 'rgba(0, 0, 0, 0.4)' },
+   gpu       = { fg = '#f38ba8', bg = 'rgba(0, 0, 0, 0.4)' },
+   mem       = { fg = '#cba6f7', bg = 'rgba(0, 0, 0, 0.4)' },
+   net       = { fg = '#89dceb', bg = 'rgba(0, 0, 0, 0.4)' },
 }
+
+-- All heavy stat collection happens in a background process (see
+-- utils/collect-stats.sh) that writes a small line to STATS_FILE. The GUI
+-- thread only reads that file, so updating the status bar never blocks
+-- rendering or input.
+local STATS_FILE = wezterm.home_dir .. '/.cache/wezterm-stats'
+local COLLECTOR = wezterm.config_dir .. '/utils/collect-stats.sh'
+
+-- Last values parsed from the stats file.
+local cache = {
+   cpu = '…',
+   gpu = '…',
+   mem = '…',
+   net_up = '…',
+   net_down = '…',
+}
+
+-- Spawn the background collector once per wezterm process. wezterm.GLOBAL
+-- persists across config reloads, and the script itself is a singleton, so
+-- this is safe even if it runs more than once.
+local function ensure_collector()
+   if wezterm.GLOBAL.stats_collector_started then return end
+   wezterm.GLOBAL.stats_collector_started = true
+   wezterm.background_child_process({ 'bash', COLLECTOR, STATS_FILE })
+end
+
+-- Read the latest stats from the cache file (cheap, non-blocking file read).
+local function update_stats()
+   ensure_collector()
+
+   local f = io.open(STATS_FILE, 'r')
+   if not f then return end
+   local line = f:read('*l')
+   f:close()
+   if not line then return end
+
+   local cpu, gpu, mem, up, down = line:match('(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)')
+   if not cpu then return end
+
+   cache.cpu = cpu .. '%'
+   cache.gpu = gpu .. '%'
+   cache.mem = mem .. '%'
+   cache.net_up = up
+   cache.net_down = down
+end
 
 local cells = Cells:new()
 
 cells
+   :add_segment('cpu_icon', ICON_CPU .. '  ', colors.cpu, attr(attr.intensity('Bold')))
+   :add_segment('cpu_text', '', colors.cpu, attr(attr.intensity('Bold')))
+   :add_segment('sep_gpu', ' ' .. ICON_SEPARATOR .. '  ', colors.separator)
+   :add_segment('gpu_icon', ICON_GPU .. '  ', colors.gpu, attr(attr.intensity('Bold')))
+   :add_segment('gpu_text', '', colors.gpu, attr(attr.intensity('Bold')))
+   :add_segment('sep1', ' ' .. ICON_SEPARATOR .. '  ', colors.separator)
+   :add_segment('mem_icon', ICON_MEM .. '  ', colors.mem, attr(attr.intensity('Bold')))
+   :add_segment('mem_text', '', colors.mem, attr(attr.intensity('Bold')))
+   :add_segment('sep2', ' ' .. ICON_SEPARATOR .. '  ', colors.separator)
+   :add_segment('net_up_icon', ICON_NET_UP .. '  ', colors.net, attr(attr.intensity('Bold')))
+   :add_segment('net_up_text', '', colors.net)
+   :add_segment('net_down_icon', '  ' .. ICON_NET_DOWN .. '  ', colors.net, attr(attr.intensity('Bold')))
+   :add_segment('net_down_text', '', colors.net)
+   :add_segment('sep3', ' ' .. ICON_SEPARATOR .. '  ', colors.separator)
    :add_segment('date_icon', ICON_DATE .. '  ', colors.date, attr(attr.intensity('Bold')))
    :add_segment('date_text', '', colors.date, attr(attr.intensity('Bold')))
-   :add_segment('separator', ' ' .. ICON_SEPARATOR .. '  ', colors.separator)
+   :add_segment('sep4', ' ' .. ICON_SEPARATOR .. '  ', colors.separator)
    :add_segment('battery_icon', '', colors.battery)
    :add_segment('battery_text', '', colors.battery, attr(attr.intensity('Bold')))
 
 ---@return string, string
 local function battery_info()
-   -- ref: https://wezfurlong.org/wezterm/config/lua/wezterm/battery_info.html
-
    local charge = ''
    local icon = ''
 
@@ -100,16 +166,35 @@ M.setup = function(opts)
    end
 
    wezterm.on('update-right-status', function(window, _pane)
+      update_stats()
       local battery_text, battery_icon = battery_info()
 
       cells
+         :update_segment_text('cpu_text', cache.cpu)
+         :update_segment_text('gpu_text', cache.gpu)
+         :update_segment_text('mem_text', cache.mem)
+         :update_segment_text('net_up_text', cache.net_up)
+         :update_segment_text('net_down_text', cache.net_down)
          :update_segment_text('date_text', wezterm.strftime(valid_opts.date_format))
          :update_segment_text('battery_icon', battery_icon)
          :update_segment_text('battery_text', battery_text)
 
       window:set_right_status(
          wezterm.format(
-            cells:render({ 'date_icon', 'date_text', 'separator', 'battery_icon', 'battery_text' })
+            cells:render({
+               'cpu_icon', 'cpu_text',
+               'sep_gpu',
+               'gpu_icon', 'gpu_text',
+               'sep1',
+               'mem_icon', 'mem_text',
+               'sep2',
+               'net_up_icon', 'net_up_text',
+               'net_down_icon', 'net_down_text',
+               'sep3',
+               'date_icon', 'date_text',
+               'sep4',
+               'battery_icon', 'battery_text',
+            })
          )
       )
    end)
