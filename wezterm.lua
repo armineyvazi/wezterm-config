@@ -4,7 +4,7 @@ local config = wezterm.config_builder()
 
 require('utils.backdrops')
    -- :set_focus('#000000')
-   -- :set_images_dir(require('wezterm').home_dir .. '/Pictures/Wallpapers/')
+   :add_images_dir(require('wezterm').home_dir .. '/Downloads/wallpaper/')
    :set_images()
    :random()
 

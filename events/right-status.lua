@@ -86,13 +86,24 @@ local cache = {
    net_down = '…',
 }
 
--- Spawn the background collector once per wezterm process. wezterm.GLOBAL
--- persists across config reloads, and the script itself is a singleton, so
--- this is safe even if it runs more than once.
+-- Spawn the background collector when missing. wezterm.GLOBAL persists across
+-- config reloads, so we also check the lock pid — otherwise a killed collector
+-- never comes back until the GUI process restarts.
+local function collector_alive()
+   local f = io.open(STATS_FILE .. '.lockdir/pid', 'r')
+   if not f then return false end
+   local pid = f:read('*l')
+   f:close()
+   if not pid or not pid:match('^%d+$') then return false end
+   local ok = os.execute('kill -0 ' .. pid .. ' 2>/dev/null')
+   -- Lua 5.4 / wezterm: os.execute returns success boolean (or exit code on 5.1)
+   return ok == true or ok == 0
+end
+
 local function ensure_collector()
-   if wezterm.GLOBAL.stats_collector_started then return end
+   if wezterm.GLOBAL.stats_collector_started and collector_alive() then return end
    wezterm.GLOBAL.stats_collector_started = true
-   wezterm.background_child_process({ 'bash', COLLECTOR, STATS_FILE })
+   wezterm.background_child_process({ 'bash', COLLECTOR, STATS_FILE, '2' })
 end
 
 -- Read the latest stats from the cache file (cheap, non-blocking file read).
@@ -165,7 +176,7 @@ M.setup = function(opts)
       wezterm.log_error(err)
    end
 
-   wezterm.on('update-right-status', function(window, _pane)
+   wezterm.on('update-status', function(window, _pane)
       update_stats()
       local battery_text, battery_icon = battery_info()
 

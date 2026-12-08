@@ -5,23 +5,40 @@
 # INTERVAL seconds. This runs OUTSIDE wezterm's GUI thread so that gathering
 # stats never blocks rendering or input. The lua side only reads the file.
 #
-# Runs as a singleton (guarded by a pid file), so it is safe to launch it
-# repeatedly.
+# Runs as a singleton (atomic mkdir lock), so it is safe to launch it
+# repeatedly from several WezTerm windows.
 
 set -u
+
+# Avoid "illegal byte sequence" from sed/awk on binary-ish ioreg output.
+export LC_ALL=C
 
 STATS_FILE="${1:-$HOME/.cache/wezterm-stats}"
 INTERVAL="${2:-2}"
 
 mkdir -p "$(dirname "$STATS_FILE")"
 
-# Singleton guard: bail out if a live collector is already running.
-PIDFILE="${STATS_FILE}.pid"
-if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
-   exit 0
+# Singleton guard via atomic mkdir. Never delete a lock while waiting for the
+# owner to publish its pid — that race used to let a second collector start
+# and overwrite good GPU readings with 0.
+LOCKDIR="${STATS_FILE}.lockdir"
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+   oldpid=""
+   for _ in 1 2 3 4 5 6 7 8 9 10; do
+      oldpid=$(cat "$LOCKDIR/pid" 2>/dev/null || true)
+      [ -n "$oldpid" ] && break
+      sleep 0.05
+   done
+   if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+      exit 0
+   fi
+   # Owner dead or never published — reclaim once.
+   rm -rf "$LOCKDIR"
+   mkdir "$LOCKDIR" 2>/dev/null || exit 0
 fi
-echo $$ >"$PIDFILE"
-trap 'rm -f "$PIDFILE"' EXIT INT TERM
+echo $$ >"$LOCKDIR/pid"
+trap 'rm -rf "$LOCKDIR"; rm -f "${STATS_FILE}.pid"' EXIT INT TERM
+echo $$ >"${STATS_FILE}.pid"
 
 ncpu=$(sysctl -n hw.logicalcpu)
 memtotal=$(sysctl -n hw.memsize)
@@ -47,9 +64,12 @@ while :; do
    cpu=$(ps -A -o %cpu | awk -v n="$ncpu" 'NR>1{s+=$1} END{p=s/n; if(p>100)p=100; printf "%d", p}')
 
    # GPU: max "Device Utilization %" across accelerators (no sudo required).
-   gpu=$(ioreg -r -d 1 -c IOAccelerator -w 0 2>/dev/null | awk -F= '
-      /"Device Utilization %"/{gsub(/[^0-9]/,"",$2); if ($2+0 > m) m = $2+0}
-      END{print m+0}')
+   # PerformanceStatistics is one dict line with many key=value pairs, so we must
+   # extract the Device Utilization field by name — not awk $2 after splitting on '='.
+   gpu=$(ioreg -r -d 1 -c IOAccelerator -w 0 2>/dev/null \
+      | sed -nE 's/.*"Device Utilization %"[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' \
+      | sort -n | tail -1)
+   gpu=${gpu:-0}
 
    # Memory: (active + wired + compressed) pages * page size / total RAM.
    memused=$(vm_stat | awk -v ps="$pagesize" '

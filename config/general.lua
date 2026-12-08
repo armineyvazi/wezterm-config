@@ -1,6 +1,11 @@
 return {
    -- behaviours
    automatically_reload_config = true,
+   -- Enable the Unicode Bidirectional Algorithm so mixed Persian+English
+   -- text (in tabs, pane titles, terminal output) renders in the correct
+   -- visual order instead of being mirrored or scrambled.
+   bidi_enabled = true,
+   bidi_direction = 'AutoLeftToRight',
    exit_behavior = 'CloseOnCleanExit', -- if the shell program exited with a successful status
    exit_behavior_messaging = 'Verbose',
    status_update_interval = 1000,
