@@ -113,7 +113,8 @@ do
       { match = { '^%d+%.%d+', '^claude$' },        icon = ICON.claude,      color = C.peach },  -- this CLI runs as its version number, e.g. "2.1.339"
       { match = { '^cursor$', '^cursor%-agent$' },  icon = ICON.cursor,      color = C.blue },
       { match = { '^code$', '^code%-insiders$' },   icon = ICON.vscode,      color = C.blue },
-      { match = { '^antigravity$' },                icon = ICON.antigravity, color = C.mauve },
+      -- "agy" CLI; after a self-update the running binary is renamed "agy.<digits>.old"
+      { match = { '^agy$', '^agy%.%d+%.old$', '^antigravity' }, icon = ICON.antigravity, color = C.mauve },
       { match = { '^agent%-host' },                 icon = ICON.robot,       color = C.val },
       { match = { '^n?vim$' },                      icon = ICON.neovim,      color = C.green },
       { match = { '^git$', '^lazygit$' },           icon = ICON.git,         color = C.peach },
