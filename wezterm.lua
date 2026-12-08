@@ -153,10 +153,16 @@ do
    -- never replace a Nerd Font glyph; the codepoints used from them (BI U+F914,
    -- SI U+ECB1) were checked to be absent from JetBrainsMono Nerd Font.
    -- Overrides the font from config/fonts.lua (size still comes from there).
+   --   Vazir Code:      ~/Library/Fonts/Vazir-Code.ttf     (vazir-code-font v1.1.2) — monospaced
+   --                    Persian/Arabic; has no PUA/icon codepoints, so it can't shadow the logos
    --   bootstrap-icons: ~/Library/Fonts/bootstrap-icons.ttf (Bootstrap Icons 1.13.2)
    --   Simple Icons:    ~/Library/Fonts/SimpleIcons.ttf    (simple-icons-font 16.40.0)
    options.font = wezterm.font_with_fallback({
       { family = 'JetBrainsMono Nerd Font', weight = 'Medium' },
+      -- Persian fallback (only Regular exists; WezTerm uses it for all weights).
+      -- Vazir Code is drawn for a 0.5 em cell, JetBrainsMono's cell is 0.6 em:
+      -- scale 1.2 makes joined letters reach the cell edge instead of leaving gaps.
+      { family = 'Vazir Code', scale = 1.2 },
       'bootstrap-icons',
       'Simple Icons',
    })
