@@ -77,8 +77,10 @@ do
       python      = u(0xE73C),  -- NF  dev-python
       server      = u(0xF048B), -- NF  md-server
       terminal    = u(0xF489),  -- NF  oct-terminal
-      cpu         = u(0xF061A), -- NF  md-chip
-      mem         = u(0xF035B), -- NF  md-memory
+      cpu         = u(0xF4BC),  -- NF  oct-cpu   (was md-chip, which looks like a RAM chip)
+      mem         = u(0xEFC5),  -- NF  fa-memory (RAM stick; was md-memory, which looks like a CPU)
+      folder      = u(0xF024B), -- NF  md-folder
+      branch      = u(0xE725),  -- NF  dev-git_branch
       gpu         = u(0xF08AE), -- NF  md-expansion_card
       down        = u(0xF01DA), -- NF  md-download
       up          = u(0xF0552), -- NF  md-upload
@@ -125,8 +127,14 @@ do
    local TAB_NAME_MAX = 14 -- longer project names become 13 chars + "…"
 
    -- Adaptive tab widths (see format-tab-title): the right status always wins.
-   local BAR_SAFETY_MARGIN = 4 -- cells kept free between the last tab and the status
-   local TAB_MIN_NAME = 4 -- a shortened name keeps at least this many cells (incl. "…")
+   local BAR_SAFETY_MARGIN = 2 -- cells kept free between the last tab and the status
+   local TAB_MIN_NAME = 5 -- a shortened name keeps at least this many cells (incl. "…")
+
+   -- Left status: current directory + git branch
+   local PATH_MAX = 30 -- longer paths become "~/…/<parent>/<dir>"
+   local GIT_CACHE_SECONDS = 10 -- how long a directory's branch is cached
+   local LEFT_GAP = '   ' -- between the left status and the first tab
+   local BRANCH_GAP = '   ' -- between the path and the branch
 
    -- ── Bar layout ────────────────────────────────────────────────────────────
    options.enable_tab_bar = true
@@ -316,58 +324,137 @@ do
       return nil
    end
 
-   -- Budget calculation:
-   --   available = bar width − status width (right + left) − BAR_SAFETY_MARGIN
-   --   the active tab takes its full width first,
-   --   each inactive tab gets floor((available − active) / number of inactive tabs).
-   -- Exception: if the inactive tabs can't fit even in their tightest form next
-   -- to a full active tab, the active tab shrinks too (the status always wins).
-   -- Returns budget for the active tab, budget for each inactive tab.
-   local function tab_budgets(tabs, cols, status)
-      local available = cols - status - BAR_SAFETY_MARGIN
-      local active_t, inactive_min, n_inactive = nil, 0, 0
-      for _, other in ipairs(tabs) do
-         local t = tab_info(other, false)
-         if other.is_active then
-            active_t = t
-         else
-            local _, w = tab_pieces(t, 'tight')
-            inactive_min = inactive_min + w
-            n_inactive = n_inactive + 1
+   -- Width of every layout of one tab
+   local function tab_entry(tab)
+      local t = tab_info(tab, false)
+      local _, full = tab_pieces(t, 'full')
+      local _, noname = tab_pieces(t, 'noname')
+      local _, tight = tab_pieces(t, 'tight')
+      local name_w = wezterm.column_width(t.name)
+      return { full = full, noname = noname, tight = tight, name_w = name_w, base = full - name_w }
+   end
+
+   -- Put entry `e` in the best layout that fits `budget` (used when the active tab must shrink)
+   local function fit_entry(e, budget)
+      if e.full <= budget then
+         e.layout, e.w = 'full', e.full
+      elseif budget - e.base >= TAB_MIN_NAME then
+         e.layout, e.k, e.w = 'short', budget - e.base, budget
+      elseif e.noname <= budget then
+         e.layout, e.w = 'noname', e.noname
+      else
+         e.layout, e.w = 'tight', e.tight
+      end
+   end
+
+   -- Plan the width of EVERY tab so that together they use the available space:
+   --   1. inactive tabs start at their tightest form; the active tab gets its full
+   --      title (it only shrinks if even that doesn't leave room for the others),
+   --   2. leftover space upgrades inactive tabs to icon-only "  N <icon>  ",
+   --   3. then to a name of at least TAB_MIN_NAME cells ("api", "webs…"),
+   --   4. then the rest is handed out one cell at a time, round-robin, to the
+   --      shortened names until they're complete or the space runs out.
+   -- Upgrades go left to right, so when space is short the first tabs win.
+   local function plan_tabs(tabs, available)
+      local plan, active, inactive = {}, nil, {}
+      for _, tb in ipairs(tabs) do
+         local e = tab_entry(tb)
+         plan[tb.tab_id] = e
+         if tb.is_active then active = e else table.insert(inactive, e) end
+      end
+
+      local left = available
+      for _, e in ipairs(inactive) do
+         e.layout, e.w = 'tight', e.tight
+         left = left - e.tight
+      end
+      if active then
+         fit_entry(active, math.max(left, 0))
+         left = left - active.w
+      end
+
+      for _, e in ipairs(inactive) do -- step 2: icon-only
+         local d = e.noname - e.w
+         if d <= left then e.layout, e.w, left = 'noname', e.noname, left - d end
+      end
+      for _, e in ipairs(inactive) do -- step 3: minimum name
+         if e.layout == 'noname' then
+            if e.name_w <= TAB_MIN_NAME then
+               local d = e.full - e.w
+               if d <= left then e.layout, e.w, left = 'full', e.full, left - d end
+            else
+               local d = e.base + TAB_MIN_NAME - e.w
+               if d <= left then
+                  e.layout, e.k, e.w, left = 'short', TAB_MIN_NAME, e.base + TAB_MIN_NAME, left - d
+               end
+            end
          end
       end
-      if not active_t or n_inactive == 0 then return available, available end
+      local progressed = true -- step 4: share out the rest
+      while progressed and left > 0 do
+         progressed = false
+         for _, e in ipairs(inactive) do
+            if e.layout == 'short' and left > 0 then
+               e.k, e.w, left = e.k + 1, e.w + 1, left - 1
+               if e.k >= e.name_w then
+                  left = left - (e.full - e.w)
+                  e.layout, e.w = 'full', e.full
+               end
+               progressed = true
+            end
+         end
+      end
+      return plan, available - left
+   end
 
-      local _, active_full = tab_pieces(active_t, 'full')
-      local active_budget = math.max(available - inactive_min, active_full)
-      if available - active_full < inactive_min then
-         active_budget = available - inactive_min -- very narrow: active shrinks too
+   -- How much room the tabs want, for update-status to size the left status:
+   --   comfortable = active full + every inactive tab with at least a minimal name
+   --   icon_only   = active full + every inactive tab as "  N <icon>  "
+   local function tabs_need(tabs)
+      local comfortable, icon_only = 0, 0
+      for _, tb in ipairs(tabs) do
+         local e = tab_entry(tb)
+         if tb.is_active then
+            comfortable, icon_only = comfortable + e.full, icon_only + e.full
+         else
+            comfortable = comfortable + math.min(e.full, e.base + TAB_MIN_NAME)
+            icon_only = icon_only + e.noname
+         end
       end
-      local active_used = 0
-      for _, piece in ipairs(fit_tab(active_t, active_budget)) do
-         active_used = active_used + wezterm.column_width(piece[2])
+      return comfortable, icon_only
+   end
+
+   local function pieces_for(t, e)
+      if e.layout == 'short' then
+         return tab_pieces(t, 'short', wezterm.truncate_right(t.name, e.k - 1) .. '…')
       end
-      return active_budget, math.floor((available - active_used) / n_inactive)
+      return tab_pieces(t, e.layout)
    end
 
    wezterm.on('format-tab-title', function(tab, tabs, _panes, _cfg, hover, max_width)
       if tab.is_active then attention[tab.tab_id] = nil end -- switched to it: clear
 
       local t = tab_info(tab, hover)
-      local budget = max_width
+      local pieces = nil
 
       local cols, status = bar_layout(tab.window_id)
-      if cols and #tabs > 1 then
-         local active_budget, inactive_budget = tab_budgets(tabs, cols, status)
-         budget = math.min(budget, tab.is_active and active_budget or inactive_budget)
+      if cols then
+         local plan = plan_tabs(tabs, cols - status - BAR_SAFETY_MARGIN)
+         local e = plan[tab.tab_id]
+         if e then
+            local p, w = pieces_for(t, e)
+            if w <= max_width then pieces = p end
+         end
       end
-      -- (before the first status update there are no measurements: budget = max_width)
+      -- before the first status update (no measurements), or if WezTerm itself
+      -- clamps harder than planned: best fit for max_width
+      pieces = pieces or fit_tab(t, max_width)
 
       local items = {
          { Background = { Color = C.bar } },
          { Attribute = { Intensity = t.bold and 'Bold' or 'Normal' } },
       }
-      for _, piece in ipairs(fit_tab(t, budget)) do
+      for _, piece in ipairs(pieces) do
          table.insert(items, { Foreground = { Color = piece[1] } })
          table.insert(items, { Text = piece[2] })
       end
@@ -517,8 +604,135 @@ do
       return (on_power and BAT_CHARGING or BAT)[idx]
    end
 
+   -- ── Left status helpers: current directory + git branch ───────────────────
+   local HOME = wezterm.home_dir
+
+   -- Visible width of formatted items (plain text only; codes take no space)
+   local function plain_width(list)
+      local w = 0
+      for _, it in ipairs(list) do
+         if it.Text then w = w + wezterm.column_width(it.Text) end
+      end
+      return w
+   end
+
+   -- Absolute path of the pane's cwd. Newer WezTerm returns a Url object,
+   -- older versions a "file://host/path" string (percent-encoded).
+   local function cwd_path(pane)
+      local ok, cwd = pcall(function() return pane:get_current_working_dir() end)
+      if not ok or not cwd then return nil end
+      local path
+      if type(cwd) == 'userdata' or type(cwd) == 'table' then
+         path = cwd.file_path
+      else
+         path = tostring(cwd):gsub('^file://[^/]*', '')
+         path = path:gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end)
+      end
+      if not path or path == '' then return nil end
+      if #path > 1 then path = path:gsub('/+$', '') end
+      return path
+   end
+
+   -- Display forms, longest first: { full-or-"~/…/a/b", "~/…/a/b", "<last dir>" }
+   local function path_forms(path)
+      local display = path
+      if path == HOME then
+         display = '~'
+      elseif path:sub(1, #HOME + 1) == HOME .. '/' then
+         display = '~' .. path:sub(#HOME + 1)
+      end
+
+      local prefix = display:sub(1, 1) == '~' and '~' or ''
+      local parts = {}
+      for part in display:gmatch('[^/]+') do table.insert(parts, part) end
+      if prefix == '~' then table.remove(parts, 1) end -- the "~" itself
+
+      local last1 = parts[#parts] or (prefix == '~' and '~' or '/')
+      local last2 = display
+      if #parts > 2 then
+         last2 = prefix .. '/…/' .. parts[#parts - 1] .. '/' .. parts[#parts]
+      end
+      local first = wezterm.column_width(display) <= PATH_MAX and display or last2
+
+      local forms, seen = {}, {}
+      for _, f in ipairs({ first, last2, last1 }) do
+         if not seen[f] then
+            seen[f] = true
+            table.insert(forms, f)
+         end
+      end
+      return forms
+   end
+
+   -- git branch of a directory, cached per directory for GIT_CACHE_SECONDS.
+   -- nil outside git repos (or on a detached HEAD).
+   local GIT = '/usr/bin/git'
+   for _, candidate in ipairs({ '/opt/homebrew/bin/git', '/usr/local/bin/git' }) do
+      local f = io.open(candidate, 'r')
+      if f then
+         f:close()
+         GIT = candidate
+         break
+      end
+   end
+   local branch_cache = {} -- dir -> { branch = string|false, at = seconds }
+   local function git_branch(dir)
+      local t = now()
+      local hit = branch_cache[dir]
+      if hit and t - hit.at < GIT_CACHE_SECONDS then return hit.branch or nil end
+      local out = run({ GIT, '-C', dir, 'branch', '--show-current' })
+      local branch = out and out:gsub('%s+$', '') or ''
+      branch_cache[dir] = { branch = branch ~= '' and branch or false, at = t }
+      return branch ~= '' and branch or nil
+   end
+
+   -- " [leader] <folder> path   <branch> name" + LEFT_GAP; returns items, width
+   local function left_items(leader_on, path, branch)
+      local items = { { Background = { Color = C.bar } }, { Text = ' ' } }
+      if leader_on then
+         table.insert(items, { Foreground = { Color = C.peach } })
+         table.insert(items, { Text = ICON.leader .. ' ' })
+      end
+      if path then
+         table.insert(items, { Foreground = { Color = C.blue } })
+         table.insert(items, { Text = ICON.folder .. ' ' })
+         table.insert(items, { Foreground = { Color = C.val } })
+         table.insert(items, { Text = path })
+         if branch then
+            table.insert(items, { Text = BRANCH_GAP })
+            table.insert(items, { Foreground = { Color = C.mauve } })
+            table.insert(items, { Text = ICON.branch .. ' ' .. branch })
+         end
+         table.insert(items, { Text = LEFT_GAP })
+      end
+      return items, plain_width(items)
+   end
+
+   -- The window's tabs in the same shape format-tab-title receives, so the
+   -- tab-width math can run from update-status too.
+   local function mux_tabs(window)
+      local ok, list = pcall(function()
+         local out = {}
+         for _, info in ipairs(window:mux_window():tabs_with_info()) do
+            local pane = info.tab:active_pane()
+            table.insert(out, {
+               tab_id = info.tab:tab_id(),
+               tab_index = info.index,
+               is_active = info.is_active,
+               tab_title = info.tab:get_title(),
+               active_pane = {
+                  foreground_process_name = pane:get_foreground_process_name() or '',
+                  current_working_dir = pane:get_current_working_dir(),
+               },
+            })
+         end
+         return out
+      end)
+      return ok and list or nil
+   end
+
    -- ── Right status ──────────────────────────────────────────────────────────
-   wezterm.on('update-status', function(window, _pane)
+   wezterm.on('update-status', function(window, pane)
       local s = refresh_stats()
       local items = { { Background = { Color = C.bar } } }
 
@@ -568,27 +782,51 @@ do
       table.insert(items, { Attribute = { Intensity = 'Bold' } })
       table.insert(items, { Text = wezterm.strftime('%H:%M') .. ' ' })
 
-      -- Leader indicator (far left), only if a leader key is configured
-      local left = { { Background = { Color = C.bar } }, { Text = ' ' } }
-      if options.leader and window:leader_is_active() then
-         table.insert(left, { Foreground = { Color = C.peach } })
-         table.insert(left, { Text = ICON.leader .. ' ' })
+      local right_w = plain_width(items)
+      local leader_on = options.leader ~= nil and window:leader_is_active()
+
+      -- Left status: pick the richest form that still leaves the tabs enough
+      -- room. Order of sacrifice: full path → "~/…/a/b" → last dir → drop branch;
+      -- only after that do tab names shrink (see plan_tabs).
+      local dir = cwd_path(pane)
+      local branch = dir and git_branch(dir) or nil
+      local candidates = {}
+      if dir then
+         local forms = path_forms(dir)
+         for _, p in ipairs(forms) do table.insert(candidates, { path = p, branch = branch }) end
+         if branch then table.insert(candidates, { path = forms[#forms], branch = nil }) end
+      else
+         candidates = { {} } -- no cwd known: just the leader slot
       end
 
-      -- Measure what the status occupies so format-tab-title can size tabs
-      -- around it (plain text only; formatting codes take no space).
-      local function plain_width(list)
-         local w = 0
-         for _, it in ipairs(list) do
-            if it.Text then w = w + wezterm.column_width(it.Text) end
-         end
-         return w
-      end
       local ok, mux_id = pcall(function() return window:mux_window():window_id() end)
       local ok2, cols = pcall(function() return window:active_tab():get_size().cols end)
+      local chosen = nil
+      if ok and ok2 and mux_id and cols and #candidates > 1 then
+         local tabs = mux_tabs(window)
+         if tabs then
+            local comfortable, icon_only = tabs_need(tabs)
+            local room = cols - right_w - BAR_SAFETY_MARGIN
+            for _, need in ipairs({ comfortable, icon_only }) do
+               for _, c in ipairs(candidates) do
+                  local _, w = left_items(leader_on, c.path, c.branch)
+                  if room - w >= need then
+                     chosen = c
+                     break
+                  end
+               end
+               if chosen then break end
+            end
+         end
+      end
+      chosen = chosen or candidates[#candidates > 1 and #candidates or 1]
+      if not (ok and ok2 and mux_id and cols) then chosen = candidates[1] end
+      local left, left_w = left_items(leader_on, chosen.path, chosen.branch)
+
+      -- Store measurements so format-tab-title can size tabs around both statuses
       if ok and ok2 and mux_id and cols then
          wezterm.GLOBAL['bar_cols_' .. mux_id] = cols
-         wezterm.GLOBAL['bar_status_' .. mux_id] = plain_width(items) + plain_width(left)
+         wezterm.GLOBAL['bar_status_' .. mux_id] = right_w + left_w
       end
 
       window:set_left_status(wezterm.format(left))
