@@ -8,7 +8,7 @@ return {
    bidi_direction = 'AutoLeftToRight',
    exit_behavior = 'CloseOnCleanExit', -- if the shell program exited with a successful status
    exit_behavior_messaging = 'Verbose',
-   status_update_interval = 1000,
+   -- status_update_interval: set in the "BOTTOM BAR" block in wezterm.lua
    audible_bell = 'Disabled',
 
    scrollback_lines = 20000,
