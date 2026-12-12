@@ -38,10 +38,10 @@ return {
    command_palette_font_size = 12,
    command_palette_rows = 25,
 
-   -- window: no titlebar; the tab bar sits at the bottom (see wezterm.lua).
-   -- Was 'INTEGRATED_BUTTONS|RESIZE', which would put the traffic-light
-   -- buttons inside the bottom bar. Use 'TITLE|RESIZE' for a native titlebar.
-   window_decorations = 'RESIZE',
+   -- window: native macOS titlebar (with the green full-screen button); the
+   -- tab bar sits at the bottom (see wezterm.lua). 'INTEGRATED_BUTTONS|RESIZE'
+   -- would put the traffic-light buttons inside the bottom bar instead.
+   window_decorations = 'TITLE|RESIZE',
    integrated_title_button_style = platform.is_mac and 'MacOsNative' or 'Windows',
    integrated_title_button_color = 'Auto',
    integrated_title_button_alignment = platform.is_mac and 'Left' or 'Right',

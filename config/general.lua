@@ -1,6 +1,8 @@
 return {
    -- behaviours
    automatically_reload_config = true,
+   -- use macOS full screen (own Space): sizes correctly on external monitors
+   native_macos_fullscreen_mode = true,
    -- Enable the Unicode Bidirectional Algorithm so mixed Persian+English
    -- text (in tabs, pane titles, terminal output) renders in the correct
    -- visual order instead of being mirrored or scrambled.
