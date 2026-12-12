@@ -55,7 +55,6 @@ do
    local HIDE = {
       gpu_at_or_below = 2, -- %
       net_below = 10 * 1024, -- bytes/s, both ↓ and ↑ must be below this
-      bat_charging_above = 80, -- %
    }
 
    -- ── Icons ─────────────────────────────────────────────────────────────────
@@ -596,12 +595,13 @@ do
       return cache
    end
 
-   -- Battery: percent and whether it's on power ("Charging" or "Full").
+   -- Battery: percent and whether it's on power. On AC macOS reports
+   -- "Charging", "Full" or "Unknown" (e.g. charge held at 80%).
    local function battery()
       local ok, info = pcall(wezterm.battery_info)
       if ok and info and info[1] then
          local state = info[1].state
-         return info[1].state_of_charge * 100, state == 'Charging' or state == 'Full'
+         return info[1].state_of_charge * 100, state ~= 'Discharging' and state ~= 'Empty'
       end
       return nil
    end
@@ -774,9 +774,9 @@ do
          table.insert(items, { Foreground = { Color = C.val } })
          table.insert(items, { Text = fmt_rate(s.up) })
       end
-      -- battery: hidden when on power and above 80%
+      -- battery: always shown (charging icon when on power)
       local bat, on_power = battery()
-      if bat and not (on_power and bat > HIDE.bat_charging_above) then
+      if bat then
          seg(battery_icon(bat, on_power), C.yellow, string.format('%d%%', math.floor(bat + 0.5)), bat < WARN.bat)
       end
 
