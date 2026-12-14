@@ -10,6 +10,8 @@ require('utils.backdrops')
 
 require('events.tab-title').setup() -- rename / reset / toggle-tab-bar keybinding events
 require('events.gui-startup').setup()
+require('events.workflow') -- agent switcher, projects, file links, sessions, … (keys in config/bindings.lua)
+require('events.cheatsheet') -- ⌘⌃I (Cmd+Ctrl+I) searchable shortcut list
 
 local options = Config:init()
    :append(require('config.appearance'))

@@ -29,6 +29,21 @@ local keys = {
    { key = 'f',   mods = mod.SUPER_REV, action = act.ToggleFullScreen },
    { key = 'F12', mods = 'NONE',    action = act.ShowDebugOverlay },
    { key = 'f',   mods = mod.SUPER, action = act.Search({ CaseInSensitiveString = '' }) },
+
+   -- cheat sheet (events/cheatsheet.lua): Cmd+Ctrl+I (macOS keeps Cmd+? for Help search) --
+   { key = 'i',         mods = mod.SUPER_REV,  action = act.EmitEvent('cheatsheet.open') },
+   { key = 'phys:I',    mods = mod.SUPER_REV,  action = act.EmitEvent('cheatsheet.open') },
+
+   -- workflow (events/workflow.lua) --
+   { key = 'a',         mods = mod.SUPER_REV, action = act.EmitEvent('workflow.agents') },          -- agent switcher
+   { key = 'o',         mods = mod.SUPER_REV, action = act.EmitEvent('workflow.projects') },        -- project launcher
+   { key = 'e',         mods = mod.SUPER_REV, action = act.EmitEvent('workflow.pick-file') },       -- pick a path -> nvim
+   { key = 'b',         mods = mod.SUPER_REV, action = act.EmitEvent('workflow.send-agents') },     -- one prompt, many agents
+   { key = 'y',         mods = mod.SUPER_REV, action = act.EmitEvent('workflow.copy-output') },     -- copy last output
+   { key = 's',         mods = mod.SUPER_REV, action = act.EmitEvent('workflow.session-save') },    -- save sessions
+   { key = 'r',         mods = mod.SUPER_REV, action = act.EmitEvent('workflow.session-restore') }, -- restore a session
+   { key = 'UpArrow',   mods = mod.SUPER,     action = act.ScrollToPrompt(-1) },                    -- previous command
+   { key = 'DownArrow', mods = mod.SUPER,     action = act.ScrollToPrompt(1) },                     -- next command
    {
       key = 'u',
       mods = mod.SUPER_REV,
@@ -230,9 +245,10 @@ local keys = {
 -- stylua: ignore
 local key_tables = {
    resize_font = {
-      { key = 'k',      action = act.IncreaseFontSize },
-      { key = 'j',      action = act.DecreaseFontSize },
-      { key = 'r',      action = act.ResetFontSize },
+      -- sizes are remembered per monitor (events/workflow.lua)
+      { key = 'k',      action = act.EmitEvent('workflow.font-bigger') },
+      { key = 'j',      action = act.EmitEvent('workflow.font-smaller') },
+      { key = 'r',      action = act.EmitEvent('workflow.font-reset') },
       { key = 'Escape', action = 'PopKeyTable' },
       { key = 'q',      action = 'PopKeyTable' },
    },

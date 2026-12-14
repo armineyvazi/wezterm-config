@@ -50,5 +50,12 @@ return {
          regex = '\\b\\w+@[\\w-]+(\\.[\\w-]+)+\\b',
          format = 'mailto:$0',
       },
+      -- "src/main.rs:42" / "/abs/path/file.go:7:3" -> open in nvim
+      -- (editfile: links are handled by 'open-uri' in events/workflow.lua)
+      {
+         regex = [[(?:^|[\s"'`(\[{<])((?:~|\.{1,2})?/?(?:[\w.@+-]+/)*[\w.@+-]+\.[A-Za-z][A-Za-z0-9]*:\d+(?::\d+)?)]],
+         format = 'editfile:$1',
+         highlight = 1,
+      },
    },
 }
