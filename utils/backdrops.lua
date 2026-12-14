@@ -242,22 +242,27 @@ end
 ---Cycle the loaded `files` and select the next background
 ---@param window any WezTerm `Window` see: https://wezfurlong.org/wezterm/config/lua/window/index.html
 function BackDrops:cycle_forward(window)
-   if self.current_idx == #self.images then
-      self.current_idx = 1
-   else
-      self.current_idx = self.current_idx + 1
-   end
+   self:_step(1)
    self:_set_opt(window, self:_create_opts())
+end
+
+---Move `current_idx` by `dir` (1 or -1), wrapping around and skipping animated
+---GIFs, which redraw the window non-stop (pick them with the chooser or Matrix key)
+---@private
+---@param dir number 1 for next, -1 for previous
+function BackDrops:_step(dir)
+   local n = #self.images
+   if n == 0 then return end
+   for _ = 1, n do
+      self.current_idx = (self.current_idx - 1 + dir) % n + 1
+      if not self:_is_gif(self.images[self.current_idx]) then return end
+   end
 end
 
 ---Cycle the loaded `files` and select the previous background
 ---@param window any WezTerm `Window` see: https://wezfurlong.org/wezterm/config/lua/window/index.html
 function BackDrops:cycle_back(window)
-   if self.current_idx == 1 then
-      self.current_idx = #self.images
-   else
-      self.current_idx = self.current_idx - 1
-   end
+   self:_step(-1)
    self:_set_opt(window, self:_create_opts())
 end
 

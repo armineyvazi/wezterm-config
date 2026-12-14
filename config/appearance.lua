@@ -4,7 +4,7 @@ local colors = require('colors.custom')
 local platform = require('utils.platform')
 
 return {
-   max_fps = 120,
+   max_fps = 60, -- half the redraw work while agents stream output
    front_end = 'WebGpu', ---@type 'WebGpu' | 'OpenGL' | 'Software'
    webgpu_power_preference = 'HighPerformance',
    webgpu_preferred_adapter = gpu_adapters:pick_best(),
