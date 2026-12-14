@@ -13,9 +13,11 @@ return {
    underline_thickness = '1.5pt',
 
    -- cursor
-   animation_fps = 120,
-   cursor_blink_ease_in = 'EaseOut',
-   cursor_blink_ease_out = 'EaseOut',
+   -- No fade on the blinking cursor: an eased blink redraws the whole window
+   -- (background image included) at animation_fps, all the time.
+   animation_fps = 1,
+   cursor_blink_ease_in = 'Constant',
+   cursor_blink_ease_out = 'Constant',
    default_cursor_style = 'BlinkingBlock',
    cursor_blink_rate = 650,
 
