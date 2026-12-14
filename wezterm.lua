@@ -242,12 +242,92 @@ do
    -- Keyed by tab_id; cleared as soon as the tab becomes active.
    local attention = {}
 
+   -- ── Agent notifications ───────────────────────────────────────────────────
+   -- Any agent session (Claude, Codex, Grok, Cursor, Antigravity, …) gets a
+   -- macOS notification with its own name + logo when it finishes or needs you,
+   -- unless you're already looking at its tab. Two sources, no per-session setup:
+   --   • the agent's hook (scripts/agent-notify.sh) sets the user var
+   --     "agent_notify" = "<event>\31<agent>\31<project>\31<message>\31<nonce>"
+   --     → exact event + a preview of the answer
+   --   • a terminal bell from a pane running a known agent → generic "ready"
+   -- Shown by notifier/apps/<agent>.app (built by notifier/build.sh), since
+   -- WezTerm's own toast_notification needs a code-signed WezTerm.
+   local agents = require('utils.agents') -- agent list + detection (shared)
+   local pane_agent = agents.pane_agent
+   local NOTIFIER_DIR = wezterm.config_dir .. '/notifier/apps/'
+   local WEZTERM_BIN = wezterm.executable_dir .. '/wezterm'
+
+   local function notify(window, pane, tab, event, agent, project, message)
+      agents.set_state(pane:pane_id(), event) -- for the agent switcher
+      local active = window:active_tab()
+      local in_active_tab = active and active:tab_id() == tab:tab_id()
+      if not in_active_tab then attention[tab:tab_id()] = true end
+      if in_active_tab and window:is_focused() then return end -- you're looking at it
+
+      local index = '?'
+      for _, info in ipairs(window:mux_window():tabs_with_info()) do
+         if info.tab:tab_id() == tab:tab_id() then index = tostring(info.index + 1) end
+      end
+      if project == '' then
+         local cwd = pane:get_current_working_dir()
+         project = cwd and basename(cwd.file_path or tostring(cwd)) or ''
+      end
+      if project == '' then project = 'session' end
+
+      local title, sound
+      if event == 'input' then
+         title, sound = '🔔 Needs your input · ' .. project, 'Ping'
+         if message == '' then message = 'Waiting for you to respond' end
+      else
+         title, sound = '✅ Finished · ' .. project, 'Glass'
+         if message == '' then message = 'Ready for your next prompt' end
+      end
+
+      local app = NOTIFIER_DIR .. (agent or 'terminal') .. '.app/Contents/MacOS/AgentNotify'
+      local f = io.open(app, 'r')
+      if f then f:close() else app = NOTIFIER_DIR .. 'terminal.app/Contents/MacOS/AgentNotify' end
+      wezterm.background_child_process({
+         app, '--title', title, '--subtitle', 'Tab ' .. index, '--body', message,
+         '--sound', sound, '--thread', project,
+         '--pane', tostring(pane:pane_id()), '--wezterm', WEZTERM_BIN,
+      })
+   end
+
+   -- Agents with a hook also ring the bell: a hook event within a few seconds
+   -- wins, so each finish gives exactly one notification.
+   local pending_bell, last_hook = {}, {}
+
    wezterm.on('bell', function(window, pane)
       local ok, tab = pcall(function() return pane:tab() end)
       if not ok or not tab then return end
-      local active = window:active_tab()
-      if active and active:tab_id() == tab:tab_id() then return end
-      attention[tab:tab_id()] = true
+      local id = pane:pane_id()
+      local agent = pane_agent(pane)
+      if not agent then
+         -- not an agent: just mark the tab, as before
+         local active = window:active_tab()
+         if not (active and active:tab_id() == tab:tab_id()) then attention[tab:tab_id()] = true end
+         return
+      end
+      if last_hook[id] and os.time() - last_hook[id] < 5 then return end
+      local token = {}
+      pending_bell[id] = token
+      wezterm.time.call_after(1.5, function()
+         if pending_bell[id] ~= token then return end
+         pending_bell[id] = nil
+         notify(window, pane, tab, 'done', agent, '', '')
+      end)
+   end)
+
+   wezterm.on('user-var-changed', function(window, pane, name, value)
+      if name ~= 'agent_notify' then return end
+      local event, agent, project, message = value:match('^(.-)\31(.-)\31(.-)\31(.-)\31')
+      if not event then return end
+      local ok, tab = pcall(function() return pane:tab() end)
+      if not ok or not tab then return end
+      local id = pane:pane_id()
+      pending_bell[id], last_hook[id] = nil, os.time()
+      if agent == '' then agent = pane_agent(pane) end
+      notify(window, pane, tab, event, agent, project, message)
    end)
 
    -- Everything needed to draw one tab (pure: no side effects)
