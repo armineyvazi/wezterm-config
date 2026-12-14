@@ -70,6 +70,7 @@ do
       cursor      = u(0xECB1),  -- SI  si-cursor
       vscode      = u(0xF0A1E), -- NF  md-microsoft_visual_studio_code
       antigravity = u(0xF1A0),  -- NF  fa-google (Antigravity is Google's; no Antigravity glyph exists)
+      openai      = u(0xEC81),  -- NF  cod-openai (Codex)
       robot       = u(0xF06A9), -- NF  md-robot
       neovim      = u(0xE6AE),  -- NF  custom-neovim
       git         = u(0xE702),  -- NF  dev-git
@@ -114,9 +115,10 @@ do
       { match = { '^%d+%.%d+', '^claude$' },        icon = ICON.claude,      color = C.peach },  -- this CLI runs as its version number, e.g. "2.1.339"
       { match = { '^cursor$', '^cursor%-agent$' },  icon = ICON.cursor,      color = C.blue },
       { match = { '^code$', '^code%-insiders$' },   icon = ICON.vscode,      color = C.blue },
+      { match = { '^codex' },                       icon = ICON.openai,      color = C.teal },
       -- "agy" CLI; after a self-update the running binary is renamed "agy.<digits>.old"
       { match = { '^agy$', '^agy%.%d+%.old$', '^antigravity' }, icon = ICON.antigravity, color = C.mauve },
-      { match = { '^agent%-host' },                 icon = ICON.robot,       color = C.val },
+      { match = { '^agent%-host', '^grok' },        icon = ICON.robot,       color = C.val },
       { match = { '^n?vim$' },                      icon = ICON.neovim,      color = C.green },
       { match = { '^git$', '^lazygit$' },           icon = ICON.git,         color = C.peach },
       { match = { '^node$' },                       icon = ICON.node,        color = C.green },
@@ -343,10 +345,36 @@ do
       notify(window, pane, tab, event, agent, project, message)
    end)
 
-   -- Everything needed to draw one tab (pure: no side effects)
+   local agents_mod = require('utils.agents')
+   local tab_agent_cache = {} -- tab_id -> { key, at, id }
+
+   -- Everything needed to draw one tab
    local function tab_info(tab, hover)
       local proc = basename(tab.active_pane.foreground_process_name)
       local app = tab_app(proc)
+      -- cursor-agent and grok both run as "agent-host", and an agent may sit in
+      -- a split that isn't focused: then ask the tab's panes which agent runs
+      -- (cached per tab: tabs are redrawn many times a second, process lookups are slow)
+      if app == DEFAULT_APP or proc:lower():match('^agent%-host') then
+         local key = tab.tab_id .. ':' .. tab.active_pane.pane_id .. ':' .. proc
+         local cached = tab_agent_cache[tab.tab_id]
+         if not cached or cached.key ~= key or os.time() - cached.at >= 10 then
+            local found = false
+            local mux_tab = wezterm.mux.get_tab(tab.tab_id)
+            local panes = mux_tab and mux_tab:panes_with_info() or {}
+            -- Inspect only what can hold an agent: an "agent-host" focused pane,
+            -- or the other panes of a split tab (a lone shell tab costs nothing)
+            for _, info in ipairs(panes) do
+               if info.is_active == (app ~= DEFAULT_APP) then
+                  found = agents_mod.pane_agent(info.pane)
+                  if found then break end
+               end
+            end
+            cached = { key = key, at = os.time(), id = found }
+            tab_agent_cache[tab.tab_id] = cached
+         end
+         if cached.id then app = tab_app(cached.id) end
+      end
       local needs = not tab.is_active and attention[tab.tab_id] == true
 
       local fg = C.dim
@@ -821,6 +849,7 @@ do
                is_active = info.is_active,
                tab_title = info.tab:get_title(),
                active_pane = {
+                  pane_id = pane:pane_id(),
                   foreground_process_name = pane:get_foreground_process_name() or '',
                   current_working_dir = pane:get_current_working_dir(),
                },
