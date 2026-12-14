@@ -69,7 +69,7 @@ do
       claude      = u(0xF914),  -- BI  (Bootstrap Icons logo, U+F914)
       cursor      = u(0xECB1),  -- SI  si-cursor
       vscode      = u(0xF0A1E), -- NF  md-microsoft_visual_studio_code
-      antigravity = u(0xF14DE), -- NF  md-rocket_launch   (substitute: no logo exists)
+      antigravity = u(0xF1A0),  -- NF  fa-google (Antigravity is Google's; no Antigravity glyph exists)
       robot       = u(0xF06A9), -- NF  md-robot
       neovim      = u(0xE6AE),  -- NF  custom-neovim
       git         = u(0xE702),  -- NF  dev-git
@@ -276,20 +276,25 @@ do
       end
       if project == '' then project = 'session' end
 
-      local title, sound
+      -- Minimal: the app name and logo say which agent; title = project,
+      -- subtitle = state and where the session is (tab, workspace).
+      local status, sound
       if event == 'input' then
-         title, sound = '🔔 Needs your input · ' .. project, 'Ping'
+         status, sound = 'Needs input', 'Ping'
          if message == '' then message = 'Waiting for you to respond' end
       else
-         title, sound = '✅ Finished · ' .. project, 'Glass'
+         status, sound = 'Done', 'Glass'
          if message == '' then message = 'Ready for your next prompt' end
       end
+      local where = status .. ' · Tab ' .. index
+      local ws = window:mux_window():get_workspace()
+      if ws and ws ~= '' and ws ~= 'default' then where = where .. ' · ' .. ws end
 
       local app = NOTIFIER_DIR .. (agent or 'terminal') .. '.app/Contents/MacOS/AgentNotify'
       local f = io.open(app, 'r')
       if f then f:close() else app = NOTIFIER_DIR .. 'terminal.app/Contents/MacOS/AgentNotify' end
       wezterm.background_child_process({
-         app, '--title', title, '--subtitle', 'Tab ' .. index, '--body', message,
+         app, '--title', project, '--subtitle', where, '--body', message,
          '--sound', sound, '--thread', project,
          '--pane', tostring(pane:pane_id()), '--wezterm', WEZTERM_BIN,
       })
@@ -297,7 +302,7 @@ do
 
    -- Agents with a hook also ring the bell: a hook event within a few seconds
    -- wins, so each finish gives exactly one notification.
-   local pending_bell, last_hook = {}, {}
+   local pending_bell, last_hook, last_event = {}, {}, {}
 
    wezterm.on('bell', function(window, pane)
       local ok, tab = pcall(function() return pane:tab() end)
@@ -327,8 +332,14 @@ do
       local ok, tab = pcall(function() return pane:tab() end)
       if not ok or not tab then return end
       local id = pane:pane_id()
-      pending_bell[id], last_hook[id] = nil, os.time()
-      if agent == '' then agent = pane_agent(pane) end
+      -- Grok's host also runs Claude/Cursor-style hooks: drop a repeat of the
+      -- same event from the same pane within a few seconds
+      local now = os.time()
+      local dup = last_hook[id] and now - last_hook[id] < 3 and last_event[id] == event
+      pending_bell[id], last_hook[id], last_event[id] = nil, now, event
+      if dup then return end
+      -- Trust the process actually running in the pane over the hook's label
+      agent = pane_agent(pane) or (agent ~= '' and agent or nil)
       notify(window, pane, tab, event, agent, project, message)
    end)
 
