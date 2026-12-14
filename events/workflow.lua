@@ -235,6 +235,12 @@ local function open_in_nvim(window, pane, target)
    line = line or '1'
    if path:sub(1, 1) == '~' then path = HOME .. path:sub(2) end
    if path:sub(1, 1) ~= '/' then path = (pane_cwd(pane) or HOME) .. '/' .. path end
+   -- The path is typed into nvim as an :e command, so only plain path characters
+   -- are allowed (no | ! ` $ quotes or newlines that nvim would run as commands).
+   if not path:match('^[%w%._@+%-/~ ]+$') then
+      toast('Open file', 'Refusing unsafe path: ' .. path)
+      return
+   end
    if not exists(path) then
       toast('Open file', 'Not found: ' .. path)
       return
